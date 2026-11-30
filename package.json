@@ -2,7 +2,7 @@
   "name": "hint-sync",
   "displayName": "HintSync — Dual-Screen Companion",
   "description": "Open clean source files on one screen and 1:1 line-commented companion files on another screen, with bidirectional tab, scroll, and active-line sync.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "publisher": "arosdami",
   "icon": "logo.png",
   "license": "MIT",

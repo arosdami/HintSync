@@ -50,7 +50,16 @@ When studying a codebase, preparing for a code review / university defense, or o
 
 ## Installation
 
-### Option 1: One-Click Local Install (No Node/npm required)
+### Option 1: 2-Click Install Inside VS Code (Recommended — No Terminal Needed!)
+
+1. Download **[`hint-sync.vsix`](https://github.com/arosdami/HintSync/raw/main/hint-sync.vsix)** directly from this repository.
+2. Open VS Code → click the **Extensions** icon (`Ctrl+Shift+X`).
+3. Click **`...`** (three dots in the top-right corner of the Extensions panel) → **`Install from VSIX...`** → select `hint-sync.vsix`.
+4. Reload VS Code if prompted — done!
+
+### Option 2: One-Click Local Script
+
+> **Note:** If you downloaded a ZIP from GitHub, **extract the ZIP first** before running the install script.
 
 **Windows:**
 ```bat
@@ -69,11 +78,11 @@ chmod +x scripts/install.sh
 
 Then reload VS Code (`Ctrl+Shift+P` → **`Developer: Reload Window`**).
 
-### Option 2: Package as `.vsix` (For Sharing / Releases)
+### Option 3: Rebuild `.vsix` Yourself
 
 ```bash
-npx @vscode/vsce package
-code --install-extension hint-sync-1.1.0.vsix
+node scripts/build-vsix.js
+code --install-extension hint-sync.vsix --force
 ```
 
 ---

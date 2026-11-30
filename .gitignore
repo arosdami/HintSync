@@ -1,4 +1,5 @@
 node_modules/
 *.vsix
+!hint-sync.vsix
 .DS_Store
 Thumbs.db
