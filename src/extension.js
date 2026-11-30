@@ -2,6 +2,14 @@ const vscode = require('vscode');
 const path = require('path');
 const fs = require('fs');
 
+const BINARY_EXTS = new Set([
+    '.exe', '.dll', '.so', '.dylib', '.o', '.obj', '.a', '.lib', '.pdb',
+    '.png', '.jpg', '.jpeg', '.gif', '.bmp', '.ico', '.webp', '.svg',
+    '.pdf', '.zip', '.tar', '.gz', '.7z', '.rar', '.vsix',
+    '.mp3', '.wav', '.ogg', '.mp4', '.avi', '.ttf', '.otf', '.woff', '.woff2',
+    '.pyc', '.class', '.jar', '.code-workspace'
+]);
+
 let enabled = true;
 let srcColumn = vscode.ViewColumn.One;
 let hintColumn = undefined;
@@ -17,7 +25,8 @@ function norm(p) {
 }
 
 function normRel(p) {
-    return p.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const cleaned = (p || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    return cleaned === '.' ? '' : cleaned;
 }
 
 function sleep(ms) {
@@ -28,12 +37,14 @@ function getSettings() {
     const cfg = vscode.workspace.getConfiguration('hintSync');
     return {
         sourceDir: normRel(cfg.get('sourceDir', 'src')),
-        hintDir: normRel(cfg.get('hintDir', 'docs/hint')),
+        hintDir: normRel(cfg.get('hintDir', 'docs/hint')) || 'docs/hint',
         autoOpenOnStart: cfg.get('autoOpenOnStart', false),
         syncScroll: cfg.get('syncScroll', true),
         highlightActiveLine: cfg.get('highlightActiveLine', true),
         highlightColor: cfg.get('highlightColor', 'rgba(240, 200, 70, 0.16)'),
-        ignorePatterns: cfg.get('ignorePatterns', ['node_modules', '.git', 'build', 'dist'])
+        ignorePatterns: cfg.get('ignorePatterns', [
+            'node_modules', '.git', '.vscode', 'build', 'dist', 'bin', 'obj', '__pycache__', '.venv', 'venv'
+        ])
     };
 }
 
@@ -48,18 +59,16 @@ function getWorkspaceRoot(filePath) {
     return null;
 }
 
+function resolveDir(root, relDir) {
+    return relDir ? path.join(root, relDir) : root;
+}
+
 function relativeInside(root, filePath, dirRel) {
-    if (!root || !dirRel) return null;
-    const baseDir = path.join(root, dirRel);
+    if (!root) return null;
+    const baseDir = resolveDir(root, dirRel);
     const rel = path.relative(baseDir, filePath).replace(/\\/g, '/');
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
     return rel;
-}
-
-function isSourceFile(filePath) {
-    const root = getWorkspaceRoot(filePath);
-    const { sourceDir } = getSettings();
-    return relativeInside(root, filePath, sourceDir) !== null;
 }
 
 function isHintFile(filePath) {
@@ -68,35 +77,49 @@ function isHintFile(filePath) {
     return relativeInside(root, filePath, hintDir) !== null;
 }
 
+function isSourceFile(filePath) {
+    if (isHintFile(filePath)) return false;
+    const root = getWorkspaceRoot(filePath);
+    const { sourceDir } = getSettings();
+    return relativeInside(root, filePath, sourceDir) !== null;
+}
+
 function findPartnerPath(filePath) {
     const root = getWorkspaceRoot(filePath);
     if (!root) return null;
 
     const { sourceDir, hintDir } = getSettings();
-    const srcRel = relativeInside(root, filePath, sourceDir);
-    if (srcRel !== null) {
-        const candidate = path.join(root, hintDir, srcRel);
-        return fs.existsSync(candidate) ? candidate : null;
-    }
 
     const hintRel = relativeInside(root, filePath, hintDir);
     if (hintRel !== null) {
-        const candidate = path.join(root, sourceDir, hintRel);
+        const candidate = path.join(resolveDir(root, sourceDir), hintRel);
+        return fs.existsSync(candidate) ? candidate : null;
+    }
+
+    const srcRel = relativeInside(root, filePath, sourceDir);
+    if (srcRel !== null) {
+        const candidate = path.join(resolveDir(root, hintDir), srcRel);
         return fs.existsSync(candidate) ? candidate : null;
     }
 
     return null;
 }
 
-function walkFiles(dirPath, rootDir, ignoreSet, out) {
+function walkFiles(dirPath, rootDir, skipAbsNorm, ignoreSet, out) {
     if (!fs.existsSync(dirPath)) return;
+    if (skipAbsNorm && norm(dirPath) === skipAbsNorm) return;
+
     const entries = fs.readdirSync(dirPath, { withFileTypes: true });
     for (const entry of entries) {
         if (ignoreSet.has(entry.name.toLowerCase())) continue;
         const full = path.join(dirPath, entry.name);
+        if (skipAbsNorm && norm(full) === skipAbsNorm) continue;
+
         if (entry.isDirectory()) {
-            walkFiles(full, rootDir, ignoreSet, out);
+            walkFiles(full, rootDir, skipAbsNorm, ignoreSet, out);
         } else if (entry.isFile()) {
+            const ext = path.extname(entry.name).toLowerCase();
+            if (BINARY_EXTS.has(ext)) continue;
             out.push(path.relative(rootDir, full).replace(/\\/g, '/'));
         }
     }
@@ -119,13 +142,13 @@ function compareRelPaths(a, b) {
 
 function collectAllPairs(root) {
     const { sourceDir, hintDir, ignorePatterns } = getSettings();
-    const srcBase = path.join(root, sourceDir);
-    const hintBase = path.join(root, hintDir);
+    const srcBase = resolveDir(root, sourceDir);
+    const hintBase = resolveDir(root, hintDir);
     if (!fs.existsSync(srcBase) || !fs.existsSync(hintBase)) return [];
 
     const ignoreSet = new Set(ignorePatterns.map((p) => p.toLowerCase()));
     const srcFiles = [];
-    walkFiles(srcBase, srcBase, ignoreSet, srcFiles);
+    walkFiles(srcBase, srcBase, norm(hintBase), ignoreSet, srcFiles);
 
     return srcFiles
         .filter((rel) => fs.existsSync(path.join(hintBase, rel)))
@@ -135,6 +158,46 @@ function collectAllPairs(root) {
             src: path.join(srcBase, rel),
             hint: path.join(hintBase, rel)
         }));
+}
+
+async function promptSourceDirIfMissing(root) {
+    const { sourceDir, hintDir, ignorePatterns } = getSettings();
+    const srcBase = resolveDir(root, sourceDir);
+    if (fs.existsSync(srcBase)) return sourceDir;
+
+    const ignoreSet = new Set(ignorePatterns.map((p) => p.toLowerCase()));
+    const topHint = hintDir.split('/')[0].toLowerCase();
+    ignoreSet.add(topHint);
+
+    const items = [
+        {
+            label: '. (Project Root)',
+            description: 'Use files directly inside the workspace root folder',
+            value: '.'
+        }
+    ];
+
+    const entries = fs.readdirSync(root, { withFileTypes: true });
+    for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        if (entry.name.startsWith('.') || ignoreSet.has(entry.name.toLowerCase())) continue;
+        items.push({
+            label: entry.name,
+            description: `Use "${entry.name}/" as the source folder`,
+            value: entry.name
+        });
+    }
+
+    const picked = await vscode.window.showQuickPick(items, {
+        placeHolder: `Folder "${sourceDir}" not found. Select your project's source folder:`
+    });
+    if (!picked) return null;
+
+    await vscode.workspace
+        .getConfiguration('hintSync')
+        .update('sourceDir', picked.value, vscode.ConfigurationTarget.Workspace);
+
+    return normRel(picked.value);
 }
 
 function findGroupByPredicate(predicate, excludeColumn) {
@@ -228,8 +291,8 @@ async function syncPartnerTab(activeEditor) {
     if (!activeEditor || activeEditor.document.uri.scheme !== 'file') return;
 
     const fsPath = activeEditor.document.uri.fsPath;
-    const isSrc = isSourceFile(fsPath);
     const isHint = isHintFile(fsPath);
+    const isSrc = !isHint && isSourceFile(fsPath);
     if (!isSrc && !isHint) return;
 
     const partnerPath = findPartnerPath(fsPath);
@@ -279,12 +342,23 @@ async function openAllSplitWindows() {
         return;
     }
 
+    const chosen = await promptSourceDirIfMissing(root);
+    if (chosen === null) return;
+
     const { sourceDir, hintDir } = getSettings();
     const pairs = collectAllPairs(root);
     if (pairs.length === 0) {
-        vscode.window.showWarningMessage(
-            `HintSync: No paired files found between "${sourceDir}" and "${hintDir}". Run "HintSync: Mirror Source Files to Hint Folder" first.`
+        const action = await vscode.window.showWarningMessage(
+            `HintSync: No paired files found between "${sourceDir || '.'}" and "${hintDir}". Mirror source files into "${hintDir}" now?`,
+            'Mirror Now',
+            'Cancel'
         );
+        if (action === 'Mirror Now') {
+            const ok = await scaffoldHints();
+            if (ok) {
+                await openAllSplitWindows();
+            }
+        }
         return;
     }
 
@@ -357,21 +431,24 @@ async function scaffoldHints() {
     const root = getWorkspaceRoot(null);
     if (!root) {
         vscode.window.showErrorMessage('HintSync: Open a project folder first.');
-        return;
+        return false;
     }
+
+    const chosen = await promptSourceDirIfMissing(root);
+    if (chosen === null) return false;
 
     const { sourceDir, hintDir, ignorePatterns } = getSettings();
-    const srcBase = path.join(root, sourceDir);
-    const hintBase = path.join(root, hintDir);
-
-    if (!fs.existsSync(srcBase)) {
-        vscode.window.showErrorMessage(`HintSync: Source folder "${sourceDir}" does not exist.`);
-        return;
-    }
+    const srcBase = resolveDir(root, sourceDir);
+    const hintBase = resolveDir(root, hintDir);
 
     const ignoreSet = new Set(ignorePatterns.map((p) => p.toLowerCase()));
     const srcFiles = [];
-    walkFiles(srcBase, srcBase, ignoreSet, srcFiles);
+    walkFiles(srcBase, srcBase, norm(hintBase), ignoreSet, srcFiles);
+
+    if (srcFiles.length === 0) {
+        vscode.window.showWarningMessage(`HintSync: No text/code files found in "${sourceDir || '.'}".`);
+        return false;
+    }
 
     let created = 0;
     let skipped = 0;
@@ -390,6 +467,7 @@ async function scaffoldHints() {
     vscode.window.showInformationMessage(
         `HintSync: Mirrored ${created} file(s) into "${hintDir}" (${skipped} existing file(s) preserved).`
     );
+    return true;
 }
 
 async function initWorkspaceFile() {
@@ -398,6 +476,9 @@ async function initWorkspaceFile() {
         vscode.window.showErrorMessage('HintSync: Open a project folder first.');
         return;
     }
+
+    const chosen = await promptSourceDirIfMissing(root);
+    if (chosen === null) return;
 
     const { sourceDir, hintDir } = getSettings();
     const projectName = path.basename(root);
@@ -412,7 +493,7 @@ async function initWorkspaceFile() {
             }
         ],
         settings: {
-            'hintSync.sourceDir': sourceDir,
+            'hintSync.sourceDir': sourceDir || '.',
             'hintSync.hintDir': hintDir,
             'hintSync.autoOpenOnStart': true,
             'editor.minimap.enabled': false,
@@ -431,6 +512,51 @@ async function initWorkspaceFile() {
     vscode.window.showInformationMessage(
         `HintSync: Created ${projectName}.code-workspace! Open this file to launch directly in Dual-Window Mode.`
     );
+}
+
+async function quickSetup() {
+    const root = getWorkspaceRoot(null);
+    if (!root) {
+        vscode.window.showErrorMessage('HintSync: Open a project folder first.');
+        return;
+    }
+
+    const { hintDir, ignorePatterns } = getSettings();
+    const ignoreSet = new Set(ignorePatterns.map((p) => p.toLowerCase()));
+    ignoreSet.add(hintDir.split('/')[0].toLowerCase());
+
+    const items = [];
+    const entries = fs.readdirSync(root, { withFileTypes: true });
+    for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        if (entry.name.startsWith('.') || ignoreSet.has(entry.name.toLowerCase())) continue;
+        items.push({
+            label: entry.name,
+            description: `Use "${entry.name}/" as the source folder`,
+            value: entry.name
+        });
+    }
+    items.sort((a, b) => (a.value === 'src' ? -1 : b.value === 'src' ? 1 : a.value.localeCompare(b.value)));
+    items.push({
+        label: '. (Project Root)',
+        description: 'Files are directly in the workspace root folder',
+        value: '.'
+    });
+
+    const picked = await vscode.window.showQuickPick(items, {
+        placeHolder: 'Step 1/1: Select the folder containing your source code'
+    });
+    if (!picked) return;
+
+    await vscode.workspace
+        .getConfiguration('hintSync')
+        .update('sourceDir', picked.value, vscode.ConfigurationTarget.Workspace);
+
+    const ok = await scaffoldHints();
+    if (!ok) return;
+
+    await initWorkspaceFile();
+    await openAllSplitWindows();
 }
 
 function updateStatusBar() {
@@ -461,6 +587,7 @@ function activate(context) {
         { dispose: () => { if (lineHighlight) lineHighlight.dispose(); } },
         statusBarOpenAll,
         statusBarToggle,
+        vscode.commands.registerCommand('hintSync.setup', quickSetup),
         vscode.commands.registerCommand('hintSync.openAll', openAllSplitWindows),
         vscode.commands.registerCommand('hintSync.scaffoldHints', scaffoldHints),
         vscode.commands.registerCommand('hintSync.initWorkspace', initWorkspaceFile),

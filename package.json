@@ -2,7 +2,7 @@
   "name": "hint-sync",
   "displayName": "HintSync — Dual-Screen Companion",
   "description": "Open clean source files on one screen and 1:1 line-commented companion files on another screen, with bidirectional tab, scroll, and active-line sync.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "arosdami",
   "icon": "logo.png",
   "license": "MIT",
@@ -32,6 +32,10 @@
   "contributes": {
     "commands": [
       {
+        "command": "hintSync.setup",
+        "title": "HintSync: Quick Setup (Choose Folder + Mirror + 2 Windows)"
+      },
+      {
         "command": "hintSync.openAll",
         "title": "HintSync: Open Dual-Window Mode (Source + Hint)"
       },
@@ -54,7 +58,7 @@
         "hintSync.sourceDir": {
           "type": "string",
           "default": "src",
-          "description": "Relative path to the clean source directory (e.g. 'src')."
+          "description": "Relative path to the clean source directory (e.g. 'src', 'app', or '.' for the project root)."
         },
         "hintSync.hintDir": {
           "type": "string",
@@ -89,8 +93,14 @@
           "default": [
             "node_modules",
             ".git",
+            ".vscode",
             "build",
-            "dist"
+            "dist",
+            "bin",
+            "obj",
+            "__pycache__",
+            ".venv",
+            "venv"
           ],
           "description": "Folder or file names to skip when mirroring or collecting pairs."
         }

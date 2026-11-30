@@ -42,7 +42,7 @@ When studying a codebase, preparing for a code review / university defense, or o
 - **Bidirectional Scroll Sync:** Scrolling either window keeps the top visible line aligned in both windows.
 - **Active-Line Highlighting:** Clicking or moving the cursor highlights the exact same line in the companion window.
 - **Hidden Hint Folder Support:** Works seamlessly even when `docs/hint` is hidden from VS Code's Explorer and Search (`files.exclude` / `search.exclude`).
-- **Works With Any Language & Nested Folders:** Supports C, C++, Python, JavaScript, TypeScript, Java, Rust, Go, etc., including nested subdirectories (e.g. `src/core/math.c` ↔ `docs/hint/core/math.c`).
+- **Works With Any Folder Layout & Language:** Supports `src/`, custom folders (`app/`, `lib/`, ...), or files sitting directly in the **project root (`.`)** — with an interactive folder picker if `src/` does not exist. Supports C, C++, Python, JavaScript, TypeScript, Java, Rust, Go, etc., including nested subdirectories.
 - **Workspace Auto-Start:** Built-in command generates a `.code-workspace` file that remembers your dual-monitor layout and starts synced automatically.
 - **Zero Dependencies:** Pure Node.js + VS Code API — installs in seconds without `npm install`.
 
@@ -73,19 +73,30 @@ Then reload VS Code (`Ctrl+Shift+P` → **`Developer: Reload Window`**).
 
 ```bash
 npx @vscode/vsce package
-code --install-extension hint-sync-1.0.0.vsix
+code --install-extension hint-sync-1.1.0.vsix
 ```
 
 ---
 
 ## Quick Start
 
-1. Open your project in VS Code (e.g. with source files in `src/`).
-2. *(Optional)* Run `Ctrl+Shift+P` → **`HintSync: Mirror Source Files to Hint Folder`** to copy your `src/` files into `docs/hint/` as a starting template (existing files are never overwritten).
-3. Add your inline comments/explanations in `docs/hint/` while keeping the **same line numbers** as `src/`.
-4. Click **`HintSync: 2 Windows`** in the bottom-right status bar (or run `Ctrl+Shift+P` → **`HintSync: Open Dual-Window Mode (Source + Hint)`**).
-5. Drag the second window onto your second monitor.
-6. *(Recommended)* Run `Ctrl+Shift+P` → **`HintSync: Generate Dual-Screen Workspace File`** to create a `<Project>.code-workspace` file. Opening that file automatically launches the hidden-folder, dual-monitor synced setup!
+### Fastest Way: 1-Click Setup Wizard (Works with or without `src/`)
+
+1. Open any project folder in VS Code.
+2. Press `Ctrl+Shift+P` → run **`HintSync: Quick Setup (Choose Folder + Mirror + 2 Windows)`**.
+3. Pick your source folder (e.g. `. (Project Root)` if you don't have a `src/` folder, or `src`, `app`, etc.).
+4. HintSync automatically mirrors your code files into `docs/hint/`, generates a `<Project>.code-workspace` file, and opens the 2-window layout!
+5. Drag the second window onto your second monitor and start writing line-for-line notes in `docs/hint/` at the exact same line numbers.
+
+### Manual Step-by-Step
+
+1. Open your project in VS Code.
+2. *(Optional)* If your source code is not in `src/`, either set `"hintSync.sourceDir": "."` (for project root) / `"app"` in Settings, or just click **`HintSync: 2 Windows`** — HintSync will prompt you to pick the folder automatically.
+3. Run `Ctrl+Shift+P` → **`HintSync: Mirror Source Files to Hint Folder`** to copy your source files into `docs/hint/` as a starting template (existing files are never overwritten; binary files and `docs/hint/` itself are automatically skipped).
+4. Add your inline comments/explanations in `docs/hint/` while keeping the **same line numbers** as your source files.
+5. Click **`HintSync: 2 Windows`** in the bottom-right status bar (or run `Ctrl+Shift+P` → **`HintSync: Open Dual-Window Mode (Source + Hint)`**).
+6. Drag the second window onto your second monitor.
+7. *(Recommended)* Run `Ctrl+Shift+P` → **`HintSync: Generate Dual-Screen Workspace File`** to create a `<Project>.code-workspace` file. Opening that file automatically launches the hidden-folder, dual-monitor synced setup!
 
 ---
 
@@ -93,9 +104,10 @@ code --install-extension hint-sync-1.0.0.vsix
 
 | Command | Description |
 |---|---|
-| `HintSync: Open Dual-Window Mode (Source + Hint)` | Closes old tabs and opens all paired files split cleanly across 2 windows. |
+| `HintSync: Quick Setup (Choose Folder + Mirror + 2 Windows)` | Interactive wizard: pick source folder (including `.` root), mirror files to `docs/hint/`, create `.code-workspace`, and launch 2 windows. |
+| `HintSync: Open Dual-Window Mode (Source + Hint)` | Closes old tabs and opens all paired files split cleanly across 2 windows. Prompts to pick folder or mirror if not set up yet. |
 | `HintSync: Toggle Sync On / Off` | Pauses or resumes tab, scroll, and highlight synchronization (also clickable in the status bar). |
-| `HintSync: Mirror Source Files to Hint Folder` | Copies missing files from `sourceDir` into `hintDir` preserving subfolder structure. |
+| `HintSync: Mirror Source Files to Hint Folder` | Copies missing text/source files from `sourceDir` into `hintDir` preserving subfolder structure. |
 | `HintSync: Generate Dual-Screen Workspace File` | Generates a ready-to-use `.code-workspace` with `autoOpenOnStart`, `explorer.autoReveal: false`, and hidden hint folder. |
 
 ---
@@ -106,13 +118,13 @@ Configure in VS Code Settings (`Ctrl+,`) or inside your `.code-workspace` file:
 
 | Setting | Default | Description |
 |---|---|---|
-| `hintSync.sourceDir` | `"src"` | Relative path to your clean source directory. |
+| `hintSync.sourceDir` | `"src"` | Relative path to your clean source directory. Use `"."` if your code files are directly in the project root. |
 | `hintSync.hintDir` | `"docs/hint"` | Relative path to your annotated companion directory. |
 | `hintSync.autoOpenOnStart` | `false` | Automatically open the 2-window layout on workspace startup. |
 | `hintSync.syncScroll` | `true` | Enable bidirectional vertical scroll synchronization. |
 | `hintSync.highlightActiveLine` | `true` | Highlight the matching cursor line in the companion editor. |
 | `hintSync.highlightColor` | `"rgba(240, 200, 70, 0.16)"` | CSS color for the companion line highlight. |
-| `hintSync.ignorePatterns` | `["node_modules", ".git", "build", "dist"]` | Folder or file names skipped when collecting/mirroring pairs. |
+| `hintSync.ignorePatterns` | `["node_modules", ".git", ".vscode", "build", "dist", "bin", "obj", "__pycache__", ".venv", "venv"]` | Folder or file names skipped when collecting/mirroring pairs. |
 
 ---
 

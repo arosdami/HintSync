@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EXT_DIR="${HOME}/.vscode/extensions"
-TARGET="${EXT_DIR}/arosdami.hint-sync-1.0.0"
+TARGET="${EXT_DIR}/arosdami.hint-sync-1.1.0"
 
 mkdir -p "${EXT_DIR}"
 rm -rf "${EXT_DIR}"/arosdami.hint-sync-* "${EXT_DIR}"/arosdami.chessgl-hint-sync-*

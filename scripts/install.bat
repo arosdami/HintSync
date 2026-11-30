@@ -2,7 +2,7 @@
 setlocal
 set "ROOT=%~dp0.."
 set "EXT_DIR=%USERPROFILE%\.vscode\extensions"
-set "TARGET=%EXT_DIR%\arosdami.hint-sync-1.0.0"
+set "TARGET=%EXT_DIR%\arosdami.hint-sync-1.1.0"
 
 echo ============================================
 echo   HintSync - VS Code Extension Installer
