@@ -1,0 +1,513 @@
+const vscode = require('vscode');
+const path = require('path');
+const fs = require('fs');
+
+let enabled = true;
+let srcColumn = vscode.ViewColumn.One;
+let hintColumn = undefined;
+let syncingScroll = false;
+let scrollTimer = null;
+let switchingTab = false;
+let statusBarToggle = null;
+let statusBarOpenAll = null;
+let lineHighlight = null;
+
+function norm(p) {
+    return path.normalize(p).replace(/\\/g, '/').toLowerCase();
+}
+
+function normRel(p) {
+    return p.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+}
+
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getSettings() {
+    const cfg = vscode.workspace.getConfiguration('hintSync');
+    return {
+        sourceDir: normRel(cfg.get('sourceDir', 'src')),
+        hintDir: normRel(cfg.get('hintDir', 'docs/hint')),
+        autoOpenOnStart: cfg.get('autoOpenOnStart', false),
+        syncScroll: cfg.get('syncScroll', true),
+        highlightActiveLine: cfg.get('highlightActiveLine', true),
+        highlightColor: cfg.get('highlightColor', 'rgba(240, 200, 70, 0.16)'),
+        ignorePatterns: cfg.get('ignorePatterns', ['node_modules', '.git', 'build', 'dist'])
+    };
+}
+
+function getWorkspaceRoot(filePath) {
+    if (filePath) {
+        const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(filePath));
+        if (folder) return folder.uri.fsPath;
+    }
+    if (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0) {
+        return vscode.workspace.workspaceFolders[0].uri.fsPath;
+    }
+    return null;
+}
+
+function relativeInside(root, filePath, dirRel) {
+    if (!root || !dirRel) return null;
+    const baseDir = path.join(root, dirRel);
+    const rel = path.relative(baseDir, filePath).replace(/\\/g, '/');
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+    return rel;
+}
+
+function isSourceFile(filePath) {
+    const root = getWorkspaceRoot(filePath);
+    const { sourceDir } = getSettings();
+    return relativeInside(root, filePath, sourceDir) !== null;
+}
+
+function isHintFile(filePath) {
+    const root = getWorkspaceRoot(filePath);
+    const { hintDir } = getSettings();
+    return relativeInside(root, filePath, hintDir) !== null;
+}
+
+function findPartnerPath(filePath) {
+    const root = getWorkspaceRoot(filePath);
+    if (!root) return null;
+
+    const { sourceDir, hintDir } = getSettings();
+    const srcRel = relativeInside(root, filePath, sourceDir);
+    if (srcRel !== null) {
+        const candidate = path.join(root, hintDir, srcRel);
+        return fs.existsSync(candidate) ? candidate : null;
+    }
+
+    const hintRel = relativeInside(root, filePath, hintDir);
+    if (hintRel !== null) {
+        const candidate = path.join(root, sourceDir, hintRel);
+        return fs.existsSync(candidate) ? candidate : null;
+    }
+
+    return null;
+}
+
+function walkFiles(dirPath, rootDir, ignoreSet, out) {
+    if (!fs.existsSync(dirPath)) return;
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    for (const entry of entries) {
+        if (ignoreSet.has(entry.name.toLowerCase())) continue;
+        const full = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) {
+            walkFiles(full, rootDir, ignoreSet, out);
+        } else if (entry.isFile()) {
+            out.push(path.relative(rootDir, full).replace(/\\/g, '/'));
+        }
+    }
+}
+
+function compareRelPaths(a, b) {
+    const aIsMain = /^(main|index|app)\.[^/]+$/i.test(a);
+    const bIsMain = /^(main|index|app)\.[^/]+$/i.test(b);
+    if (aIsMain && !bIsMain) return -1;
+    if (!aIsMain && bIsMain) return 1;
+
+    const baseA = a.replace(/\.[^./]+$/, '');
+    const baseB = b.replace(/\.[^./]+$/, '');
+    if (baseA !== baseB) return baseA.localeCompare(baseB);
+
+    if (a.endsWith('.h') && !b.endsWith('.h')) return -1;
+    if (!a.endsWith('.h') && b.endsWith('.h')) return 1;
+    return a.localeCompare(b);
+}
+
+function collectAllPairs(root) {
+    const { sourceDir, hintDir, ignorePatterns } = getSettings();
+    const srcBase = path.join(root, sourceDir);
+    const hintBase = path.join(root, hintDir);
+    if (!fs.existsSync(srcBase) || !fs.existsSync(hintBase)) return [];
+
+    const ignoreSet = new Set(ignorePatterns.map((p) => p.toLowerCase()));
+    const srcFiles = [];
+    walkFiles(srcBase, srcBase, ignoreSet, srcFiles);
+
+    return srcFiles
+        .filter((rel) => fs.existsSync(path.join(hintBase, rel)))
+        .sort(compareRelPaths)
+        .map((rel) => ({
+            rel,
+            src: path.join(srcBase, rel),
+            hint: path.join(hintBase, rel)
+        }));
+}
+
+function findGroupByPredicate(predicate, excludeColumn) {
+    for (const ed of vscode.window.visibleTextEditors) {
+        if (ed.document.uri.scheme === 'file' &&
+            predicate(ed.document.uri.fsPath) &&
+            ed.viewColumn !== excludeColumn) {
+            return ed.viewColumn;
+        }
+    }
+
+    for (const group of vscode.window.tabGroups.all) {
+        if (group.viewColumn === excludeColumn) continue;
+        for (const tab of group.tabs) {
+            const uri = tab.input && tab.input.uri;
+            if (uri && uri.scheme === 'file' && predicate(uri.fsPath)) {
+                return group.viewColumn;
+            }
+        }
+    }
+
+    return null;
+}
+
+function findVisibleEditorByPath(targetPath) {
+    const wanted = norm(targetPath);
+    for (const ed of vscode.window.visibleTextEditors) {
+        if (ed.document.uri.scheme === 'file' && norm(ed.document.uri.fsPath) === wanted) {
+            return ed;
+        }
+    }
+    return null;
+}
+
+function createHighlightDecoration() {
+    if (lineHighlight) {
+        lineHighlight.dispose();
+    }
+    const { highlightColor } = getSettings();
+    lineHighlight = vscode.window.createTextEditorDecorationType({
+        isWholeLine: true,
+        backgroundColor: highlightColor
+    });
+}
+
+function syncScrollFrom(sourceEditor) {
+    const { syncScroll } = getSettings();
+    if (!enabled || !syncScroll || syncingScroll || switchingTab) return;
+    if (!sourceEditor || sourceEditor.document.uri.scheme !== 'file') return;
+
+    const partnerPath = findPartnerPath(sourceEditor.document.uri.fsPath);
+    if (!partnerPath) return;
+
+    const partnerEditor = findVisibleEditorByPath(partnerPath);
+    if (!partnerEditor || partnerEditor === sourceEditor) return;
+
+    const ranges = sourceEditor.visibleRanges;
+    if (!ranges || ranges.length === 0) return;
+
+    const maxLine = Math.max(0, partnerEditor.document.lineCount - 1);
+    const topLine = Math.min(ranges[0].start.line, maxLine);
+    const targetRange = new vscode.Range(topLine, 0, topLine, 0);
+
+    syncingScroll = true;
+    partnerEditor.revealRange(targetRange, vscode.TextEditorRevealType.AtTop);
+
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => {
+        syncingScroll = false;
+    }, 60);
+}
+
+function syncActiveLineHighlight(sourceEditor) {
+    const { highlightActiveLine } = getSettings();
+    if (!enabled || !highlightActiveLine || !lineHighlight) return;
+    if (!sourceEditor || sourceEditor.document.uri.scheme !== 'file') return;
+
+    const partnerPath = findPartnerPath(sourceEditor.document.uri.fsPath);
+    if (!partnerPath) return;
+
+    const partnerEditor = findVisibleEditorByPath(partnerPath);
+    if (!partnerEditor || partnerEditor === sourceEditor) return;
+
+    const maxLine = Math.max(0, partnerEditor.document.lineCount - 1);
+    const line = Math.min(sourceEditor.selection.active.line, maxLine);
+    partnerEditor.setDecorations(lineHighlight, [new vscode.Range(line, 0, line, 0)]);
+}
+
+async function syncPartnerTab(activeEditor) {
+    if (!enabled || switchingTab) return;
+    if (!activeEditor || activeEditor.document.uri.scheme !== 'file') return;
+
+    const fsPath = activeEditor.document.uri.fsPath;
+    const isSrc = isSourceFile(fsPath);
+    const isHint = isHintFile(fsPath);
+    if (!isSrc && !isHint) return;
+
+    const partnerPath = findPartnerPath(fsPath);
+    if (!partnerPath) return;
+
+    if (isSrc) srcColumn = activeEditor.viewColumn;
+    if (isHint) hintColumn = activeEditor.viewColumn;
+
+    const existing = findVisibleEditorByPath(partnerPath);
+    if (existing && existing.viewColumn !== activeEditor.viewColumn) {
+        if (isSrc) hintColumn = existing.viewColumn;
+        else srcColumn = existing.viewColumn;
+        syncScrollFrom(activeEditor);
+        syncActiveLineHighlight(activeEditor);
+        return;
+    }
+
+    const targetCol = isSrc
+        ? (findGroupByPredicate(isHintFile, activeEditor.viewColumn) || hintColumn)
+        : (findGroupByPredicate(isSourceFile, activeEditor.viewColumn) || srcColumn);
+
+    if (!targetCol || targetCol === activeEditor.viewColumn) return;
+
+    switchingTab = true;
+    try {
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(partnerPath));
+        const partnerEd = await vscode.window.showTextDocument(doc, {
+            viewColumn: targetCol,
+            preserveFocus: true,
+            preview: false
+        });
+        if (isSrc) hintColumn = partnerEd.viewColumn;
+        else srcColumn = partnerEd.viewColumn;
+
+        await sleep(40);
+        syncScrollFrom(activeEditor);
+        syncActiveLineHighlight(activeEditor);
+    } finally {
+        switchingTab = false;
+    }
+}
+
+async function openAllSplitWindows() {
+    const root = getWorkspaceRoot(null);
+    if (!root) {
+        vscode.window.showErrorMessage('HintSync: Open a project folder first.');
+        return;
+    }
+
+    const { sourceDir, hintDir } = getSettings();
+    const pairs = collectAllPairs(root);
+    if (pairs.length === 0) {
+        vscode.window.showWarningMessage(
+            `HintSync: No paired files found between "${sourceDir}" and "${hintDir}". Run "HintSync: Mirror Source Files to Hint Folder" first.`
+        );
+        return;
+    }
+
+    switchingTab = true;
+    enabled = true;
+    updateStatusBar();
+
+    try {
+        await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+        await sleep(120);
+
+        for (const pair of pairs) {
+            const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(pair.src));
+            await vscode.window.showTextDocument(doc, {
+                viewColumn: vscode.ViewColumn.One,
+                preview: false,
+                preserveFocus: false
+            });
+        }
+        srcColumn = vscode.ViewColumn.One;
+
+        const firstHintDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(pairs[0].hint));
+        await vscode.window.showTextDocument(firstHintDoc, {
+            viewColumn: vscode.ViewColumn.Beside,
+            preview: false,
+            preserveFocus: false
+        });
+        await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow');
+        await sleep(300);
+
+        const poppedEd = findVisibleEditorByPath(pairs[0].hint);
+        hintColumn = (poppedEd && poppedEd.viewColumn !== srcColumn)
+            ? poppedEd.viewColumn
+            : vscode.ViewColumn.Two;
+
+        for (let i = 1; i < pairs.length; i++) {
+            const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(pairs[i].hint));
+            await vscode.window.showTextDocument(doc, {
+                viewColumn: hintColumn,
+                preview: false,
+                preserveFocus: true
+            });
+        }
+
+        await vscode.window.showTextDocument(firstHintDoc, {
+            viewColumn: hintColumn,
+            preview: false,
+            preserveFocus: true
+        });
+        const firstSrcDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(pairs[0].src));
+        const activeSrc = await vscode.window.showTextDocument(firstSrcDoc, {
+            viewColumn: srcColumn,
+            preview: false,
+            preserveFocus: false
+        });
+
+        await sleep(60);
+        syncScrollFrom(activeSrc);
+        syncActiveLineHighlight(activeSrc);
+
+        vscode.window.showInformationMessage(
+            `HintSync: Opened ${pairs.length} paired files across 2 windows. Drag the hint window to your second monitor!`
+        );
+    } finally {
+        switchingTab = false;
+    }
+}
+
+async function scaffoldHints() {
+    const root = getWorkspaceRoot(null);
+    if (!root) {
+        vscode.window.showErrorMessage('HintSync: Open a project folder first.');
+        return;
+    }
+
+    const { sourceDir, hintDir, ignorePatterns } = getSettings();
+    const srcBase = path.join(root, sourceDir);
+    const hintBase = path.join(root, hintDir);
+
+    if (!fs.existsSync(srcBase)) {
+        vscode.window.showErrorMessage(`HintSync: Source folder "${sourceDir}" does not exist.`);
+        return;
+    }
+
+    const ignoreSet = new Set(ignorePatterns.map((p) => p.toLowerCase()));
+    const srcFiles = [];
+    walkFiles(srcBase, srcBase, ignoreSet, srcFiles);
+
+    let created = 0;
+    let skipped = 0;
+
+    for (const rel of srcFiles) {
+        const dst = path.join(hintBase, rel);
+        if (fs.existsSync(dst)) {
+            skipped++;
+            continue;
+        }
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.copyFileSync(path.join(srcBase, rel), dst);
+        created++;
+    }
+
+    vscode.window.showInformationMessage(
+        `HintSync: Mirrored ${created} file(s) into "${hintDir}" (${skipped} existing file(s) preserved).`
+    );
+}
+
+async function initWorkspaceFile() {
+    const root = getWorkspaceRoot(null);
+    if (!root) {
+        vscode.window.showErrorMessage('HintSync: Open a project folder first.');
+        return;
+    }
+
+    const { sourceDir, hintDir } = getSettings();
+    const projectName = path.basename(root);
+    const wsPath = path.join(root, `${projectName}.code-workspace`);
+    const topHintDir = hintDir.split('/')[0] || hintDir;
+
+    const content = {
+        folders: [
+            {
+                name: projectName,
+                path: '.'
+            }
+        ],
+        settings: {
+            'hintSync.sourceDir': sourceDir,
+            'hintSync.hintDir': hintDir,
+            'hintSync.autoOpenOnStart': true,
+            'editor.minimap.enabled': false,
+            'workbench.editor.enablePreview': false,
+            'explorer.autoReveal': false,
+            'files.exclude': {
+                [topHintDir]: true
+            },
+            'search.exclude': {
+                [topHintDir]: true
+            }
+        }
+    };
+
+    fs.writeFileSync(wsPath, JSON.stringify(content, null, 2) + '\n', 'utf8');
+    vscode.window.showInformationMessage(
+        `HintSync: Created ${projectName}.code-workspace! Open this file to launch directly in Dual-Window Mode.`
+    );
+}
+
+function updateStatusBar() {
+    if (statusBarToggle) {
+        statusBarToggle.text = enabled ? '$(sync) HintSync: ON' : '$(sync-ignored) HintSync: OFF';
+        statusBarToggle.tooltip = 'Click to toggle HintSync on/off';
+    }
+    if (statusBarOpenAll) {
+        statusBarOpenAll.text = '$(split-horizontal) HintSync: 2 Windows';
+        statusBarOpenAll.tooltip = 'Open all source files in Window 1 and all hint files in Window 2';
+    }
+}
+
+function activate(context) {
+    createHighlightDecoration();
+
+    statusBarOpenAll = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 101);
+    statusBarOpenAll.command = 'hintSync.openAll';
+    statusBarOpenAll.show();
+
+    statusBarToggle = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+    statusBarToggle.command = 'hintSync.toggle';
+    statusBarToggle.show();
+
+    updateStatusBar();
+
+    context.subscriptions.push(
+        { dispose: () => { if (lineHighlight) lineHighlight.dispose(); } },
+        statusBarOpenAll,
+        statusBarToggle,
+        vscode.commands.registerCommand('hintSync.openAll', openAllSplitWindows),
+        vscode.commands.registerCommand('hintSync.scaffoldHints', scaffoldHints),
+        vscode.commands.registerCommand('hintSync.initWorkspace', initWorkspaceFile),
+        vscode.commands.registerCommand('hintSync.toggle', () => {
+            enabled = !enabled;
+            updateStatusBar();
+            if (enabled && vscode.window.activeTextEditor) {
+                syncPartnerTab(vscode.window.activeTextEditor);
+            }
+        }),
+        vscode.workspace.onDidChangeConfiguration((e) => {
+            if (e.affectsConfiguration('hintSync.highlightColor')) {
+                createHighlightDecoration();
+            }
+        }),
+        vscode.window.onDidChangeActiveTextEditor((ed) => {
+            syncPartnerTab(ed);
+        }),
+        vscode.window.onDidChangeTextEditorVisibleRanges((e) => {
+            syncScrollFrom(e.textEditor);
+        }),
+        vscode.window.onDidChangeTextEditorSelection((e) => {
+            syncActiveLineHighlight(e.textEditor);
+        })
+    );
+
+    const { autoOpenOnStart } = getSettings();
+    if (autoOpenOnStart) {
+        setTimeout(() => {
+            const existingSrc = findGroupByPredicate(isSourceFile, undefined);
+            const existingHint = findGroupByPredicate(isHintFile, existingSrc);
+
+            if (existingSrc && existingHint && existingSrc !== existingHint) {
+                srcColumn = existingSrc;
+                hintColumn = existingHint;
+                if (vscode.window.activeTextEditor) {
+                    syncPartnerTab(vscode.window.activeTextEditor);
+                }
+            } else {
+                openAllSplitWindows();
+            }
+        }, 600);
+    }
+}
+
+function deactivate() {
+    clearTimeout(scrollTimer);
+}
+
+module.exports = { activate, deactivate };

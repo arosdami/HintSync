@@ -1,0 +1,100 @@
+{
+  "name": "hint-sync",
+  "displayName": "HintSync — Dual-Screen Companion",
+  "description": "Open clean source files on one screen and 1:1 line-commented companion files on another screen, with bidirectional tab, scroll, and active-line sync.",
+  "version": "1.0.0",
+  "publisher": "arosdami",
+  "icon": "logo.png",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/arosdami/HintSync.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Education",
+    "Other"
+  ],
+  "keywords": [
+    "dual-screen",
+    "sync-scroll",
+    "study",
+    "annotations",
+    "companion",
+    "multi-monitor"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./src/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "hintSync.openAll",
+        "title": "HintSync: Open Dual-Window Mode (Source + Hint)"
+      },
+      {
+        "command": "hintSync.toggle",
+        "title": "HintSync: Toggle Sync On / Off"
+      },
+      {
+        "command": "hintSync.scaffoldHints",
+        "title": "HintSync: Mirror Source Files to Hint Folder"
+      },
+      {
+        "command": "hintSync.initWorkspace",
+        "title": "HintSync: Generate Dual-Screen Workspace File"
+      }
+    ],
+    "configuration": {
+      "title": "HintSync",
+      "properties": {
+        "hintSync.sourceDir": {
+          "type": "string",
+          "default": "src",
+          "description": "Relative path to the clean source directory (e.g. 'src')."
+        },
+        "hintSync.hintDir": {
+          "type": "string",
+          "default": "docs/hint",
+          "description": "Relative path to the companion/annotated directory (e.g. 'docs/hint')."
+        },
+        "hintSync.autoOpenOnStart": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically open the dual-window Source + Hint layout when opening a workspace."
+        },
+        "hintSync.syncScroll": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep vertical scrolling synchronized between paired source and hint editors."
+        },
+        "hintSync.highlightActiveLine": {
+          "type": "boolean",
+          "default": true,
+          "description": "Highlight the matching cursor line in the companion window."
+        },
+        "hintSync.highlightColor": {
+          "type": "string",
+          "default": "rgba(240, 200, 70, 0.16)",
+          "description": "CSS color used to highlight the active line in the companion editor."
+        },
+        "hintSync.ignorePatterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "node_modules",
+            ".git",
+            "build",
+            "dist"
+          ],
+          "description": "Folder or file names to skip when mirroring or collecting pairs."
+        }
+      }
+    }
+  }
+}

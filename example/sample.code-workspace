@@ -1,0 +1,22 @@
+{
+  "folders": [
+    {
+      "name": "MyProject",
+      "path": "."
+    }
+  ],
+  "settings": {
+    "hintSync.sourceDir": "src",
+    "hintSync.hintDir": "docs/hint",
+    "hintSync.autoOpenOnStart": true,
+    "editor.minimap.enabled": false,
+    "workbench.editor.enablePreview": false,
+    "explorer.autoReveal": false,
+    "files.exclude": {
+      "docs": true
+    },
+    "search.exclude": {
+      "docs": true
+    }
+  }
+}
