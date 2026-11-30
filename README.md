@@ -1,7 +1,6 @@
 <div align="center">
   <img src="logo.png" alt="HintSync logo" width="600" />
 
-# HintSync
 
 **Dual-Screen Companion Extension for Visual Studio Code**
 
