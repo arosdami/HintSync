@@ -41,6 +41,8 @@ When studying a codebase, preparing for a code review / university defense, or o
 - **Bidirectional Tab Sync:** Clicking any tab in Window 1 immediately switches Window 2 to its matching companion file (and vice versa).
 - **Bidirectional Scroll Sync:** Scrolling either window keeps the top visible line aligned in both windows.
 - **Active-Line Highlighting:** Clicking or moving the cursor highlights the exact same line in the companion window.
+- **Color-Coded Hint Badges (`MIT:` / `WHAT:`, `ELEMZÉS:` / `DETAILS:`, `MIÉRT:` / `WHY:`, `C11:`, `[token]`):** Automatically renders structured comment-only study sheets with distinct colored pills and muted `//` prefixes in the Hint window.
+- **Color-Coded Hint Badges (v1.2.0):** Automatically highlights `MIT:`/`WHAT:` (cyan), `ELEMZÉS:`/`DETAILS:` (gold), `[token]` (mint green), `MIÉRT:`/`WHY:` (coral), and `C11:` (emerald) badges in Hint windows — perfect for comment-only 1:1 study sheets!
 - **Hidden Hint Folder Support:** Works seamlessly even when `docs/hint` is hidden from VS Code's Explorer and Search (`files.exclude` / `search.exclude`).
 - **Works With Any Folder Layout & Language:** Supports `src/`, custom folders (`app/`, `lib/`, ...), or files sitting directly in the **project root (`.`)** — with an interactive folder picker if `src/` does not exist. Supports C, C++, Python, JavaScript, TypeScript, Java, Rust, Go, etc., including nested subdirectories.
 - **Workspace Auto-Start:** Built-in command generates a `.code-workspace` file that remembers your dual-monitor layout and starts synced automatically.
@@ -133,6 +135,7 @@ Configure in VS Code Settings (`Ctrl+,`) or inside your `.code-workspace` file:
 | `hintSync.syncScroll` | `true` | Enable bidirectional vertical scroll synchronization. |
 | `hintSync.highlightActiveLine` | `true` | Highlight the matching cursor line in the companion editor. |
 | `hintSync.highlightColor` | `"rgba(240, 200, 70, 0.16)"` | CSS color for the companion line highlight. |
+| `hintSync.colorizeHints` | `true` | Apply color-coded badges to `MIT:`/`WHAT:`, `ELEMZÉS:`/`DETAILS:`, `MIÉRT:`/`WHY:`, `C11:`, and `[token]` tags in Hint windows. |
 | `hintSync.ignorePatterns` | `["node_modules", ".git", ".vscode", "build", "dist", "bin", "obj", "__pycache__", ".venv", "venv"]` | Folder or file names skipped when collecting/mirroring pairs. |
 
 ---

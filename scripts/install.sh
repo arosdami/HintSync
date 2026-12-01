@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VSIX="${ROOT}/hint-sync.vsix"
 EXT_DIR="${HOME}/.vscode/extensions"
-VERSION="1.1.1"
+VERSION="1.2.0"
 FOLDER_NAME="arosdami.hint-sync-${VERSION}"
 TARGET="${EXT_DIR}/${FOLDER_NAME}"
 

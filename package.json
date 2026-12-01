@@ -2,7 +2,7 @@
   "name": "hint-sync",
   "displayName": "HintSync — Dual-Screen Companion",
   "description": "Open clean source files on one screen and 1:1 line-commented companion files on another screen, with bidirectional tab, scroll, and active-line sync.",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "publisher": "arosdami",
   "icon": "logo.png",
   "license": "MIT",
@@ -84,6 +84,11 @@
           "type": "string",
           "default": "rgba(240, 200, 70, 0.16)",
           "description": "CSS color used to highlight the active line in the companion editor."
+        },
+        "hintSync.colorizeHints": {
+          "type": "boolean",
+          "default": true,
+          "description": "Apply color-coded badges and syntax highlighting to MIT:/WHAT:, ELEMZÉS:/DETAILS:, MIÉRT:/WHY:, C11:, and [token] annotations in Hint files."
         },
         "hintSync.ignorePatterns": {
           "type": "array",

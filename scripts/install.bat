@@ -3,7 +3,7 @@ setlocal
 set "ROOT=%~dp0.."
 set "VSIX=%ROOT%\hint-sync.vsix"
 set "EXT_DIR=%USERPROFILE%\.vscode\extensions"
-set "VERSION=1.1.1"
+set "VERSION=1.2.0"
 set "FOLDER_NAME=arosdami.hint-sync-%VERSION%"
 set "TARGET=%EXT_DIR%\%FOLDER_NAME%"
 

@@ -19,6 +19,7 @@ let switchingTab = false;
 let statusBarToggle = null;
 let statusBarOpenAll = null;
 let lineHighlight = null;
+let hintDecos = null;
 
 function norm(p) {
     return path.normalize(p).replace(/\\/g, '/').toLowerCase();
@@ -42,6 +43,7 @@ function getSettings() {
         syncScroll: cfg.get('syncScroll', true),
         highlightActiveLine: cfg.get('highlightActiveLine', true),
         highlightColor: cfg.get('highlightColor', 'rgba(240, 200, 70, 0.16)'),
+        colorizeHints: cfg.get('colorizeHints', true),
         ignorePatterns: cfg.get('ignorePatterns', [
             'node_modules', '.git', '.vscode', 'build', 'dist', 'bin', 'obj', '__pycache__', '.venv', 'venv'
         ])
@@ -241,6 +243,177 @@ function createHighlightDecoration() {
         isWholeLine: true,
         backgroundColor: highlightColor
     });
+}
+
+function createHintColorDecorations() {
+    disposeHintColorDecorations();
+    hintDecos = {
+        prefix: vscode.window.createTextEditorDecorationType({
+            opacity: '0.28'
+        }),
+        sep: vscode.window.createTextEditorDecorationType({
+            dark:  { color: 'rgba(148, 163, 184, 0.45)' },
+            light: { color: 'rgba(100, 116, 139, 0.50)' }
+        }),
+        mitTag: vscode.window.createTextEditorDecorationType({
+            fontWeight: '700',
+            borderRadius: '3px',
+            dark:  { color: '#38BDF8', backgroundColor: 'rgba(56, 189, 248, 0.16)' },
+            light: { color: '#0369A1', backgroundColor: 'rgba(3, 105, 161, 0.12)' }
+        }),
+        mitText: vscode.window.createTextEditorDecorationType({
+            fontWeight: '600',
+            dark:  { color: '#F1F5F9' },
+            light: { color: '#0F172A' }
+        }),
+        elemzesTag: vscode.window.createTextEditorDecorationType({
+            fontWeight: '700',
+            borderRadius: '3px',
+            dark:  { color: '#FBBF24', backgroundColor: 'rgba(251, 191, 36, 0.16)' },
+            light: { color: '#B45309', backgroundColor: 'rgba(180, 83, 9, 0.12)' }
+        }),
+        elemzesText: vscode.window.createTextEditorDecorationType({
+            dark:  { color: '#CBD5E1' },
+            light: { color: '#334155' }
+        }),
+        token: vscode.window.createTextEditorDecorationType({
+            fontWeight: '600',
+            borderRadius: '3px',
+            dark:  { color: '#4ADE80', backgroundColor: 'rgba(74, 222, 128, 0.12)' },
+            light: { color: '#15803D', backgroundColor: 'rgba(21, 128, 61, 0.10)' }
+        }),
+        miertTag: vscode.window.createTextEditorDecorationType({
+            fontWeight: '700',
+            borderRadius: '3px',
+            dark:  { color: '#FB7185', backgroundColor: 'rgba(251, 113, 133, 0.18)' },
+            light: { color: '#BE123C', backgroundColor: 'rgba(190, 18, 60, 0.12)' }
+        }),
+        miertText: vscode.window.createTextEditorDecorationType({
+            dark:  { color: '#FFE4E6' },
+            light: { color: '#881337' }
+        }),
+        c11Tag: vscode.window.createTextEditorDecorationType({
+            fontWeight: '700',
+            borderRadius: '3px',
+            dark:  { color: '#34D399', backgroundColor: 'rgba(52, 211, 153, 0.18)' },
+            light: { color: '#047857', backgroundColor: 'rgba(4, 120, 87, 0.12)' }
+        }),
+        c11Text: vscode.window.createTextEditorDecorationType({
+            dark:  { color: '#67E8F9' },
+            light: { color: '#0E7490' }
+        })
+    };
+}
+
+function disposeHintColorDecorations() {
+    if (!hintDecos) return;
+    for (const key of Object.keys(hintDecos)) {
+        hintDecos[key].dispose();
+    }
+    hintDecos = null;
+}
+
+function applyHintColors(editor) {
+    if (!hintDecos || !editor || editor.document.uri.scheme !== 'file') return;
+
+    const clearAll = () => {
+        for (const key of Object.keys(hintDecos)) {
+            editor.setDecorations(hintDecos[key], []);
+        }
+    };
+
+    const { colorizeHints } = getSettings();
+    if (!colorizeHints || !isHintFile(editor.document.uri.fsPath)) {
+        clearAll();
+        return;
+    }
+
+    const buckets = {
+        prefix: [], sep: [],
+        mitTag: [], mitText: [],
+        elemzesTag: [], elemzesText: [], token: [],
+        miertTag: [], miertText: [],
+        c11Tag: [], c11Text: []
+    };
+
+    const doc = editor.document;
+    const tagRe = /(MIT:|WHAT:|ELEMZÉS:|DETAILS:|MIÉRT:|WHY:|C11:)/g;
+
+    for (let line = 0; line < doc.lineCount; line++) {
+        const text = doc.lineAt(line).text;
+        if (!text.trim()) continue;
+
+        const prefMatch = text.match(/^(\s*\/\/\s?)/);
+        if (prefMatch) {
+            buckets.prefix.push(new vscode.Range(line, 0, line, prefMatch[1].length));
+        }
+
+        const tags = [];
+        tagRe.lastIndex = 0;
+        let m;
+        while ((m = tagRe.exec(text)) !== null) {
+            tags.push({ label: m[1], start: m.index, end: m.index + m[1].length });
+        }
+        if (tags.length === 0) continue;
+
+        for (let i = 0; i < tags.length; i++) {
+            const cur = tags[i];
+            const nextStart = (i + 1 < tags.length) ? tags[i + 1].start : text.length;
+
+            // Find optional '|' separator right before the next tag
+            let bodyEnd = nextStart;
+            if (i + 1 < tags.length) {
+                const pipeIdx = text.lastIndexOf('|', nextStart - 1);
+                if (pipeIdx >= cur.end) {
+                    buckets.sep.push(new vscode.Range(line, pipeIdx, line, pipeIdx + 1));
+                    bodyEnd = pipeIdx;
+                }
+            }
+
+            const tagRange = new vscode.Range(line, cur.start, line, cur.end);
+            const bodyStart = cur.end;
+            const bodyRange = new vscode.Range(line, bodyStart, line, bodyEnd);
+
+            if (cur.label === 'MIT:' || cur.label === 'WHAT:') {
+                buckets.mitTag.push(tagRange);
+                if (bodyEnd > bodyStart) buckets.mitText.push(bodyRange);
+            } else if (cur.label === 'ELEMZÉS:' || cur.label === 'DETAILS:') {
+                buckets.elemzesTag.push(tagRange);
+                if (bodyEnd > bodyStart) {
+                    const seg = text.slice(bodyStart, bodyEnd);
+                    const tokRe = /\[[^\]\n]+\]/g;
+                    let last = 0;
+                    let tm;
+                    while ((tm = tokRe.exec(seg)) !== null) {
+                        if (tm.index > last) {
+                            buckets.elemzesText.push(new vscode.Range(line, bodyStart + last, line, bodyStart + tm.index));
+                        }
+                        buckets.token.push(new vscode.Range(line, bodyStart + tm.index, line, bodyStart + tm.index + tm[0].length));
+                        last = tm.index + tm[0].length;
+                    }
+                    if (last < seg.length) {
+                        buckets.elemzesText.push(new vscode.Range(line, bodyStart + last, line, bodyEnd));
+                    }
+                }
+            } else if (cur.label === 'MIÉRT:' || cur.label === 'WHY:') {
+                buckets.miertTag.push(tagRange);
+                if (bodyEnd > bodyStart) buckets.miertText.push(bodyRange);
+            } else if (cur.label === 'C11:') {
+                buckets.c11Tag.push(tagRange);
+                if (bodyEnd > bodyStart) buckets.c11Text.push(bodyRange);
+            }
+        }
+    }
+
+    for (const key of Object.keys(hintDecos)) {
+        editor.setDecorations(hintDecos[key], buckets[key]);
+    }
+}
+
+function applyHintColorsToAllVisible() {
+    for (const ed of vscode.window.visibleTextEditors) {
+        applyHintColors(ed);
+    }
 }
 
 function syncScrollFrom(sourceEditor) {
@@ -572,6 +745,7 @@ function updateStatusBar() {
 
 function activate(context) {
     createHighlightDecoration();
+    createHintColorDecorations();
 
     statusBarOpenAll = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 101);
     statusBarOpenAll.command = 'hintSync.openAll';
@@ -582,9 +756,10 @@ function activate(context) {
     statusBarToggle.show();
 
     updateStatusBar();
+    applyHintColorsToAllVisible();
 
     context.subscriptions.push(
-        { dispose: () => { if (lineHighlight) lineHighlight.dispose(); } },
+        { dispose: () => { if (lineHighlight) lineHighlight.dispose(); disposeHintColorDecorations(); } },
         statusBarOpenAll,
         statusBarToggle,
         vscode.commands.registerCommand('hintSync.setup', quickSetup),
@@ -602,8 +777,22 @@ function activate(context) {
             if (e.affectsConfiguration('hintSync.highlightColor')) {
                 createHighlightDecoration();
             }
+            if (e.affectsConfiguration('hintSync.colorizeHints') || e.affectsConfiguration('hintSync.hintDir')) {
+                applyHintColorsToAllVisible();
+            }
+        }),
+        vscode.window.onDidChangeVisibleTextEditors(() => {
+            applyHintColorsToAllVisible();
+        }),
+        vscode.workspace.onDidChangeTextDocument((e) => {
+            for (const ed of vscode.window.visibleTextEditors) {
+                if (ed.document === e.document) {
+                    applyHintColors(ed);
+                }
+            }
         }),
         vscode.window.onDidChangeActiveTextEditor((ed) => {
+            if (ed) applyHintColors(ed);
             syncPartnerTab(ed);
         }),
         vscode.window.onDidChangeTextEditorVisibleRanges((e) => {
